@@ -1,5 +1,7 @@
 name: Build APK
 on: [push, workflow_dispatch]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -10,5 +12,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
       - run: gradle assembleDebug
+      - run: cp app/build/outputs/apk/debug/app-debug.apk NovelReader.apk
       - uses: actions/upload-artifact@v4
-        with: { name: NovelReader-apk, path: app/build/outputs/apk/debug/app-debug.apk }
+        with: { name: NovelReader-apk, path: NovelReader.apk }
+      - name: Publish as "latest" release
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest NovelReader.apk --title "Novel Reader (latest)" --notes "Tap NovelReader.apk below to download and install."
