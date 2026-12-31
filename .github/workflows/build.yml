@@ -2,6 +2,7 @@ name: Build APK
 on: [push, workflow_dispatch]
 permissions:
   contents: write
+  issues: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -11,7 +12,8 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.7' }
-      - run: gradle assembleDebug
+      - run: gradle assembleDebug 2>&1 | tee build.log; exit ${PIPESTATUS[0]}
+        shell: bash
       - run: cp app/build/outputs/apk/debug/app-debug.apk NovelReader.apk
       - uses: actions/upload-artifact@v4
         with: { name: NovelReader-apk, path: NovelReader.apk }
@@ -20,3 +22,9 @@ jobs:
         run: |
           gh release delete latest --yes --cleanup-tag || true
           gh release create latest NovelReader.apk --title "Novel Reader (latest)" --notes "Tap NovelReader.apk below to download and install."
+      - name: Report build errors
+        if: failure()
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          grep -E "^e: |error:|What went wrong" -A3 build.log | head -c 20000 > err.txt || true
+          gh issue create --title "Build failed ${{ github.sha }}" --body-file err.txt || true

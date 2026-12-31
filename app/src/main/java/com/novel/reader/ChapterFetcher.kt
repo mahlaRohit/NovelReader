@@ -9,13 +9,30 @@ data class Chapter(
     val title: String,
     val paragraphs: List<String>,
     val nextUrl: String?
-)
+) {
+    /** What gets spoken, in order: the title, then each paragraph (long ones split in parts). */
+    val pieces: List<String> by lazy { listOf(title) + paragraphs.flatMap { ChapterFetcher.split(it, 3900) } }
+}
 
 /** Downloads a chapter page and pulls out the story text and the "Next chapter" link. */
 object ChapterFetcher {
 
     private const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36"
+
+    private val cache = object : LinkedHashMap<String, Chapter>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Chapter>?) = size > 8
+    }
+
+    fun cached(url: String): Chapter? = synchronized(cache) { cache[url] }
+
+    /** From memory if already downloaded, otherwise from the site. */
+    fun get(url: String): Chapter {
+        cached(url)?.let { return it }
+        val ch = fetch(url)
+        synchronized(cache) { cache[url] = ch; cache[ch.url] = ch }
+        return ch
+    }
 
     fun fetch(url: String): Chapter {
         val doc = Jsoup.connect(url)
@@ -32,6 +49,21 @@ object ChapterFetcher {
             .ifEmpty { content.wholeText().split(Regex("\\n\\s*\\n")).map { it.trim() }.filter { it.isNotEmpty() } }
         val title = doc.selectFirst("h1, h2, .chapter-title")?.text()?.takeIf { it.isNotBlank() } ?: doc.title()
         return Chapter(doc.location(), title, paragraphs, findNext(doc))
+    }
+
+    fun split(text: String, max: Int): List<String> {
+        if (text.length <= max) return listOf(text)
+        val out = mutableListOf<String>()
+        var rest = text
+        while (rest.length > max) {
+            var cut = rest.lastIndexOf(". ", max)
+            if (cut < max / 2) cut = rest.lastIndexOf(' ', max)
+            if (cut <= 0) cut = max
+            out += rest.substring(0, cut + 1).trim()
+            rest = rest.substring(cut + 1)
+        }
+        if (rest.isNotBlank()) out += rest.trim()
+        return out
     }
 
     /** The story is the block holding the most paragraph text. */
